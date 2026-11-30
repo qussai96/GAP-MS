@@ -47,8 +47,16 @@ combine gene-model assessment with RNA-supported reconstruction.
 automatically build a peptide-guided consensus. BAM is optional here too.
   `gapms -a assembly.fa -p peptides.tsv -g helixer.gtf -g another.gff3`
 
-GTF and GFF3 are accepted. BAM files must be coordinate-sorted and use the
-assembly's sequence names. With several annotations and a BAM, an index is needed:
+GTF, GFF2 and GFF3 are accepted, plain or gzipped, e.g. from NCBI, Ensembl, GENCODE,
+BRAKER/AUGUSTUS, GALBA, GeneMark, Helixer, Tiberius, ANNEVO, MAKER and EVM. The stop
+codon may be inside the CDS, in `stop_codon` rows or not annotated at all: GAPMS always
+includes it in the CDS, also in its outputs. Transcripts that cannot be used (unknown
+contig, coordinates outside the contig, no strand) are skipped, not fatal;
+`diagnostics/reports/annotation_input_report.tsv` lists them. Models with an internal
+stop codon or overlapping CDS (ribosomal slippage) still explain peptides but are not
+consensus candidates; annotated selenocysteines are read as U.
+
+BAM files must be coordinate-sorted and use the assembly's sequence names. With several annotations and a BAM, an index is needed:
 GAPMS builds one in its work folder when the BAM can be hard-linked there, and
 otherwise stops at once asking for `samtools index`. FragPipe, Casanovo and plain peptide lists are supported.
 Use `-o results` to choose an output directory (default: `./GAPMS_output`) and
@@ -76,7 +84,8 @@ annotation explains it at that locus and it has a single genomic locus over all
 exact matches (isoforms of one gene count once). Peptide length is reported, not
 filtered: the run summary gives decoy-estimated false-discovery rates by peptide
 length to judge chance matches of short peptides. Without an input annotation, RNA-derived
-ORFs are candidates whose novelty cannot be assessed. Peptide support does not
+ORFs are candidates whose novelty cannot be assessed. ORFs are sought on the sense strand
+of stranded transcripts and on both strands of unstranded ones. Peptide support does not
 validate every boundary of a gene model.
 
 ## Cite

@@ -6,9 +6,10 @@ import json
 from collections import defaultdict
 
 import pysam
-from peplocus.sequence import join_blocks
+from peplocus.sequence import join_blocks, reverse_complement
 from .common import run_command, stable_id, write_table
 from .models import load_models
+from .orf_projection import REVERSE_SUFFIX
 
 
 def validate_bam(path, lengths):
@@ -128,12 +129,16 @@ def reconstruct(args, reference, lengths, commands):
         for model in models:
             dna = join_blocks(reference, model.chrom, model.strand, model.intervals)
             stream.write(f'>{model.original_id}\n{dna}\n')
+            # -S below reads the given strand only. A transcript of unknown strand is
+            # therefore offered in both orientations; a stranded one only in its own.
+            if model.strand not in {'+', '-'}:
+                stream.write(f'>{model.original_id}{REVERSE_SUFFIX}\n{reverse_complement(dna)}\n')
     if args.genetic_code != 1:
         raise ValueError('TransDecoder reconstruction currently supports genetic code 1 only; mapping/GTF-only modes accept other codes')
     # TransDecoder PWM code seeds its RNG, but hash traversal also affects
     # training/start refinement. Fix Perl ordering only for these child tools.
     td_env=dict(os.environ, PERL_HASH_SEED='0', PERL_PERTURB_KEYS='0')
-    run_command([tools['TransDecoder.LongOrfs'], '-t', fasta, '-m', args.min_orf_aa], directory,
+    run_command([tools['TransDecoder.LongOrfs'], '-t', fasta, '-m', args.min_orf_aa, '-S'], directory,
                 out/'logs/transdecoder_longorfs.log', commands, env=td_env)
     run_command([tools['TransDecoder.Predict'], '-t', fasta, '--cpu', args.threads], directory,
                 out/'logs/transdecoder_predict.log', commands, env=td_env)

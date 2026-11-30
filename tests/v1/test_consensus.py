@@ -94,7 +94,7 @@ def test_normalization_preserves_initial_phase_coordinates_and_gene_family(tmp_p
         for i,path in enumerate(ann):models+=load_models(path,str(i),reference,{'chr1':reference.lengths[0]})
         # A nonzero initial phase is not silently trimmed and reset before selection.
         m=models[0];m.phases[m.cds[0]]=1;m.issues=['inconsistent_internal_CDS_phase']
-        predictions,audit=normalize_sources(SimpleNamespace(gtf=ann),models,tmp_path)
+        predictions,audit,excluded=normalize_sources(SimpleNamespace(gtf=ann),models,tmp_path)
         normalized=read_annotation(predictions['prediction_01']['annotation'])
         assert normalized[0].cds==tuple(m.cds) and normalized[0].phase==1
         assert audit[0]['original_issues']==m.issues

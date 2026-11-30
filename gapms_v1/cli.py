@@ -20,7 +20,7 @@ def parser(advanced=False):
     p.add_argument('--version', action='version', version=f'GAPMS v1 {__version__}')
     p.add_argument('-a', '--assembly', type=Path, required=True)
     p.add_argument('-p', '--peptides', type=Path, required=True)
-    p.add_argument('-g', '--gtf', '--gff', type=Path, action='append', default=[], help='repeat for automatic peptide-guided consensus of all supplied sources')
+    p.add_argument('-g', '--gtf', '--gff', type=Path, action='append', default=[], help='GTF, GFF2 or GFF3 annotation, optionally gzipped; repeat for automatic peptide-guided consensus of all supplied sources')
     p.add_argument('-b', '--bam', type=Path)
     p.add_argument('-o', '--output', type=Path, default=Path('GAPMS_output'), help='output directory (default: ./GAPMS_output)')
     p.add_argument('-t', '--threads', type=positive, default=8)

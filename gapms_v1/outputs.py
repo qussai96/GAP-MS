@@ -133,8 +133,8 @@ def publish(root,diag,args, *, refresh=False):
     supported=diag/'classification/supported_genes.gtf'
     if supported.exists():expose(supported,root/'supported_genes.gtf')
     if len(args.gtf)>1:
-        expose(diag/'consensus/annotation.gff3',root/'consensus.gff3')
-        expose(diag/'consensus/proteins.faa',root/'consensus_proteins.faa')
+        expose(diag/'consensus/consensus.gff3',root/'consensus.gff3')
+        expose(diag/'consensus/consensus_proteins.faa',root/'consensus_proteins.faa')
     if not refresh:score_table(root,diag,args)
     rescue={r['peptide']:r for r in records(diag/'mapping/rescue/rescue_peptides.tsv')}
     unmapped=records(diag/'mapping/unmapped_peptides.tsv')

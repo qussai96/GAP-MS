@@ -50,17 +50,63 @@ def write_evidence(store, metadata, path):
     return dict(placements=rows, excluded_failed_identification_classes=len(excluded))
 
 
+# Structures the engine cannot represent as one uninterrupted translation.
+EXCLUDING_ISSUES = ('overlapping_CDS_ribosomal_slippage', 'overlapping_CDS_segments', 'internal_stop')
+
+
+def exclusion(model):
+    return next((issue for issue in EXCLUDING_ISSUES if issue in model.issues), None)
+
+
+def ordered_gff3(source, destination):
+    """Write each gene immediately before its transcripts and their features.
+
+    The engine sorts by transcript, so an isoform starting upstream of the primary
+    model of its gene precedes the gene line. Genes are sorted by position here.
+    """
+    from .annotation_io import attributes
+    genes=[];lines={};transcripts=defaultdict(list);features=defaultdict(list);span={}
+    for line in Path(source).read_text().splitlines():
+        if not line or line.startswith('#'):continue
+        row=line.split('\t');at=attributes(row[8])
+        if row[2]=='gene':
+            genes.append(at['id']);lines[at['id']]=row
+        elif row[2]=='mRNA':
+            transcripts[at['parent']].append(at['id']);lines[at['id']]=row
+            a,b=span.get(at['parent'],(int(row[3]),int(row[4])));span[at['parent']]=(min(a,int(row[3])),max(b,int(row[4])))
+        else:features[at['parent']].append(row)
+    orphans=set(transcripts)-set(genes)
+    if orphans:raise RuntimeError(f'consensus transcripts without a gene: {sorted(orphans)[:3]}')
+    for gene,(a,b) in span.items():
+        lines[gene][3],lines[gene][4]=str(min(a,int(lines[gene][3]))),str(max(b,int(lines[gene][4])))
+    genes.sort(key=lambda g:(lines[g][0],int(lines[g][3]),int(lines[g][4]),lines[g][6],g))
+    with Path(destination).open('w') as out:
+        out.write('##gff-version 3\n')
+        for gene in genes:
+            out.write('\t'.join(lines[gene])+'\n')
+            for tid in sorted(transcripts[gene],key=lambda t:(int(lines[t][3]),int(lines[t][4]),t)):
+                out.write('\t'.join(lines[tid])+'\n')
+                for row in features[tid]:out.write('\t'.join(row)+'\n')
+
+
 def normalize_sources(args, models, directory):
     """Preserve each parsed source CDS, initial phase, exons and gene family.
 
     Internal phases are written consistently with the initial phase already used
     by the GAPMS mapper. Original issues/identities are kept in a separate audit.
     RNA-reconstructed ORFs are candidates, not additional predictor votes.
+    Models with an internal stop or overlapping CDS are no consensus candidates;
+    they stay in the assessment and are listed as excluded.
     """
-    groups = defaultdict(list)
+    groups = defaultdict(list);excluded = []
     for m in models:
-        if m.source != 'RNA_ORF' and m.cds:
-            groups[m.source].append(m)
+        if m.source == 'RNA_ORF' or not m.cds:continue
+        reason = exclusion(m)
+        if reason:excluded.append(dict(source=m.source, source_model=m.id, original_transcript_id=m.original_id, original_gene_id=m.gene,
+            chrom=m.chrom, strand=m.strand, original_issues=m.issues, engine_candidate='', status='excluded_'+reason))
+        else:groups[m.source].append(m)
+    if excluded:
+        LOG.warning('Consensus: %s source models with an internal stop or overlapping CDS are not candidates (diagnostics/consensus/excluded_source_models.tsv)', len(excluded))
     predictions = {}; audit = []
     for number, (source, mm) in enumerate(sorted(groups.items()), 1):
         name = f'prediction_{number:02d}'
@@ -83,12 +129,13 @@ def normalize_sources(args, models, directory):
                     f.write(f'{m.chrom}\tGAPMS\tCDS\t{a+1}\t{b}\t.\t{m.strand}\t{phases[a,b]}\t{at}\n')
                 audit.append(dict(predictor=name,source=source,source_model=m.id,original_transcript_id=m.original_id,
                     original_gene_id=m.gene,chrom=m.chrom,strand=m.strand,initial_phase=initial,
+                    recoded_protein=m.protein if 'annotated_recoded_stop_codon' in m.notes else '',
                     original_issues=m.issues,engine_candidate=Transcript(
                         m.chrom,m.strand,tuple(m.cds),name,m.id,initial,tuple(ee),m.gene).uid))
     if len(predictions) != len(args.gtf):
-        raise ValueError('Each consensus annotation must contain at least one coding transcript')
+        raise ValueError('Each consensus annotation must contain at least one coding transcript without internal stop codons')
     write_table(directory/'source_models.tsv',list(audit[0]),audit)
-    return predictions, audit
+    return predictions, audit, excluded
 
 
 def prepare(args, models, store, metadata, reference):
@@ -96,7 +143,7 @@ def prepare(args, models, store, metadata, reference):
         raise ValueError('Multi-annotation GeneSensus consensus currently requires --genetic-code 1')
     started = time.monotonic()
     directory = args.output/'work/consensus_inputs'; directory.mkdir(parents=True,exist_ok=True)
-    predictions, audit = normalize_sources(args, models, directory)
+    predictions, audit, excluded = normalize_sources(args, models, directory)
     bed = directory/'peptides.bed'; evidence = write_evidence(store,metadata,bed)
     config = dict(genome=str(Path(reference.filename.decode() if isinstance(reference.filename,bytes) else reference.filename).resolve()),
         predictions=predictions,peptides={'bed':str(bed)},parameters=dict(
@@ -133,7 +180,7 @@ def prepare(args, models, store, metadata, reference):
                 transcript.contig,transcript.strand,exons=list(transcript.exons),cds=list(transcript.cds),
                 protein=protein.rstrip('*'),coding=trimmed,complete_start=complete,complete_stop=complete)
             graphs.append(GraphModel(m))
-    context=dict(config_path=config_path,bed=bed,cache=cache,audit=audit,preparation_evidence=evidence,graph_ids={c.model.id for c in graphs})
+    context=dict(config_path=config_path,bed=bed,cache=cache,audit=audit,excluded=excluded,preparation_evidence=evidence,graph_ids={c.model.id for c in graphs})
     LOG.info('Frozen GeneSensus graph: %s unique new paths for shared peptide association',len(graphs))
     return context,graphs,reports,round(time.monotonic()-started,3)
 
@@ -152,6 +199,19 @@ def feedback_model(identifier, row, reference):
     return Model(identifier,'consensus_graph',identifier,identifier,row['contig'],row['strand'],
         exons=bb,cds=bb,protein=protein,coding=bb if row['strand']=='+' else list(reversed(bb)),issues=issues,
         complete_start=dna[:3].upper()=='ATG',complete_stop=len(dna)%3==0 and aa.endswith('*'))
+
+
+def consensus_proteins(source, destination, recoded):
+    """Copy proteins, writing annotated selenocysteine (U) instead of a stop; count other stops."""
+    internal=0;identifier=None
+    with Path(source).open() as lines, Path(destination).open('w') as out:
+        for line in lines:
+            if line.startswith('>'):identifier=line[1:].split()[0]
+            elif '*' in line.strip():
+                if identifier in recoded:line=recoded[identifier]+'\n'
+                else:internal+=1
+            out.write(line)
+    return internal
 
 
 def finish(args, context, store, metadata, reference, rna, graph_reports, graph_seconds, matcher=None):
@@ -189,7 +249,12 @@ def finish(args, context, store, metadata, reference, rna, graph_reports, graph_
     isoforms=json.loads((directory/'isoforms.json').read_text())
     additional=set(isoforms['parent_by_candidate'])
     write_table(directory/'source_model_mapping.tsv',list(context['audit'][0])+['status'],
-        (dict(row,status='supported_alternative' if row['engine_candidate'] in additional else 'primary' if row['engine_candidate'] in selected else 'not_selected') for row in context['audit']))
+        [dict(row,status='supported_alternative' if row['engine_candidate'] in additional else 'primary' if row['engine_candidate'] in selected else 'not_selected') for row in context['audit']]+context['excluded'])
+    write_table(directory/'excluded_source_models.tsv',['source','source_model','original_transcript_id','original_gene_id','chrom','strand','status','original_issues'],context['excluded'])
+    ordered_gff3(directory/'annotation.gff3',directory/'consensus.gff3')
+    internal_stops=consensus_proteins(directory/'proteins.faa',directory/'consensus_proteins.faa',
+        {'GS.g'+row['engine_candidate']+'.t1':row['recoded_protein'] for row in context['audit'] if row['recoded_protein']})
+    if internal_stops:LOG.warning('Consensus contains %s proteins with an internal stop codon',internal_stops)
     # Native compressed candidates and decision JSONL remain the authoritative audit.
     write_table(directory/'decisions.tsv',['candidate_id','status','origin','sources','source_ids','cds_blocks','complete','canonical','peptides'],
         (dict(candidate_id=row['candidate'],status='supported_alternative' if row['candidate'] in additional else 'primary' if row['candidate'] in selected else 'not_selected',
@@ -201,6 +266,7 @@ def finish(args, context, store, metadata, reference, rna, graph_reports, graph_
     stats=dict(policy='automatic_multi_annotation',engine='GeneSensus',engine_version='0.6.0a3',
         engine_policy='state_molecular_guided/source_context/graph_contrast',reference_used=False,
         primary_models=report['primary_selected_count'],additional_isoforms=report['selected_count']-report['primary_selected_count'],
+        source_models_excluded=len(context['excluded']),proteins_with_internal_stop=internal_stops,
         selected_models=report['selected_count'],candidates=report['candidate_count'],graph_candidates=report['novel_graph_candidates'],
         graph_selected=report['selected_graph_candidates'],graph_seconds=graph_seconds,engine_seconds=report['timings']['total_seconds'],
         evidence=evidence,mapping_feedback=feedback,engine_report='report.json',

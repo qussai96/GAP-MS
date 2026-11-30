@@ -1,9 +1,9 @@
 # Third-party software
 
-## PepLocus 0.5.6
+## PepLocus 0.7.0
 
 PepLocus is an external MIT-licensed Python dependency, installed by pip.
-The GAPMS 1.3 wheel does not vendor the older `gapms._peplocus` implementation.
+The GAPMS wheel does not vendor the older `gapms._peplocus` implementation.
 Source and license: https://github.com/qussai96/PepLocus.
 
 ## GeneSensus 0.6.0a3
