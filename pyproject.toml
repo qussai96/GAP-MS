@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gapms"
-version = "1.4.0"
+version = "1.4.1"
 description = "Gene model assessment and peptide-guided annotation refinement"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,7 +12,7 @@ authors = [{name = "Qussai Abbas", email = "qussai.abbas@tum.de"}]
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY.md"]
 dependencies = [
-  "peplocus==0.5.6", "pandas>=1.5", "scipy>=1.10",
+  "peplocus==0.7.0", "pandas>=1.5", "scipy>=1.10",
   "scikit-learn>=1.2", "matplotlib>=3.6",
   "xgboost-cpu>=2.1.4,<4; platform_system == 'Linux'",
   "xgboost>=2.1.4,<4; platform_system != 'Linux'",

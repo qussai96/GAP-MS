@@ -67,13 +67,15 @@ def _run(args):
     if len(set(args.gtf))!=len(args.gtf):raise ValueError('same annotation supplied more than once')
     params={k:str(v) if isinstance(v,Path) else [str(x) for x in v] if k=='gtf' else v for k,v in vars(args).items() if k not in {'resume','output'}}
     identities=[input_identity(p) for p in inputs]
-    run_key=stable_id('R',params,identities,fingerprint())
+    external_tools=tool_versions(args.bam)
+    # Another StringTie/TransDecoder release reconstructs other transcripts; paths may differ.
+    run_key=stable_id('R',params,identities,fingerprint(),{name:v['version_output'] if isinstance(v,dict) else v for name,v in external_tools.items()})
     manifest_path=args.output/'run_manifest.json'
     previous=None
     if args.output.exists() and any(args.output.iterdir()):
         if not args.resume or not manifest_path.exists():raise ValueError('output is nonempty; choose a new directory or use --resume for the same run')
         previous=json.loads(manifest_path.read_text())
-        if previous['run_key']!=run_key:raise ValueError('resume refused: inputs, parameters or implementation differ')
+        if previous['run_key']!=run_key:raise ValueError('resume refused: inputs, parameters, implementation or external tool versions differ')
         if previous['status']=='completed':
             LOG.info('Run already completed: %s',args.output);return
     args.output.mkdir(parents=True,exist_ok=True)
@@ -89,7 +91,7 @@ def _run(args):
     write_json(manifest_path,manifest)
     store=None
     try:
-        manifest['external_tools']=tool_versions(args.bam)
+        manifest['external_tools']=external_tools
         manifest['automatic_consensus']=len(args.gtf)>1
         LOG.info('GAPMS v%s %s workflow; %s threads',__version__,manifest['mode'],args.threads)
         peptides,metadata,input_stats,normalized=load_peptides(args)
@@ -103,11 +105,14 @@ def _run(args):
                     # Check (or build one in work/) before any reconstruction stage starts.
                     args.consensus_bam=indexed_bam(args.bam,args.output/'work/rna_index')
                     manifest['consensus_bam_index']='input_index' if args.consensus_bam==args.bam else 'built_in_work_directory_from_hard_link_of_input_BAM'
-            models=[];source_rows=[]
+            models=[];source_rows=[];input_report=[]
             for i,path in enumerate(sorted(args.gtf,key=lambda p:str(p)),1):
                 source=f'A{i:02d}_{path.name}'
-                models.extend(load_models(path,source,reference,lengths,args.genetic_code))
+                models.extend(load_models(path,source,reference,lengths,args.genetic_code,infer_stops=True,report=input_report))
                 source_rows.append(dict(source=source,path=str(path),kind='input_annotation'))
+            if args.gtf:
+                write_table(args.output/'reports/annotation_input_report.tsv',['source','transcript_id','status','reason','detail'],input_report)
+                manifest['annotation_input']={r['source']:json.loads(r['detail']) for r in input_report if r['status']=='summary'}
             rna_path=None
             if args.bam:
                 LOG.info('Reconstructing RNA-supported transcripts and candidate ORFs')

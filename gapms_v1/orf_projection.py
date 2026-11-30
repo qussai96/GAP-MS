@@ -1,6 +1,9 @@
 """Strand- and phase-aware TransDecoder projection, retained from GAPMS (MIT)."""
 from pathlib import Path
 
+# Reverse-complemented copy of a transcript whose strand is unknown.
+REVERSE_SUFFIX = '.reverse'
+
 def _parse_attributes(attributes_text):
     """Parse GTF/GFF attributes into a dict."""
     parsed = {}
@@ -200,6 +203,10 @@ def convert_transdecoder_to_genome_gtf(transdecoder_gff3, transcripts_gtf, outpu
         for orf_id in sorted(orf_records):
             entry = orf_records[orf_id]
             transcript_model = transcript_models.get(entry['transcript_id'])
+            if transcript_model is None and entry['transcript_id'].endswith(REVERSE_SUFFIX):
+                transcript_model = transcript_models.get(entry['transcript_id'][:-len(REVERSE_SUFFIX)])
+                if transcript_model is not None:
+                    transcript_model = dict(transcript_model, strand='-')
             if transcript_model is None or not entry['cds_features']:
                 continue
 

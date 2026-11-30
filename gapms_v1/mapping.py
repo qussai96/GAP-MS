@@ -86,6 +86,15 @@ def locus_counts(rows):
     return {sequence:len(locus_clusters(items)) for sequence,items in by_sequence.items()}
 
 
+def drawable(blocks):
+    """BED12 blocks must not overlap: draw a base read twice (ribosomal slippage) once."""
+    result=[]
+    for a,b in sorted(tuple(x) for x in blocks):
+        a=max(a,result[-1][1]) if result else a
+        if a<b:result.append((a,b))
+    return result
+
+
 class LocusIndex:
     """Placements of each I/L sequence, queried for same-locus explanation."""
     def __init__(self):
@@ -241,13 +250,14 @@ class EvidenceStore:
             query="SELECT h.*,t.canonical IS NOT NULL FROM hits h LEFT JOIN tryptic_hits t ON (h.canonical=t.canonical AND h.chrom=t.chrom AND h.strand=t.strand AND h.blocks=t.blocks) ORDER BY h.chrom,CAST(json_extract(h.blocks,'$[0][0]') AS INTEGER),h.strand,h.peptide,h.blocks"
             for peptide,sequence,chrom,strand,encoded,matched,evidence,compatible in self.db.execute(query):
                 blocks=json.loads(encoded);left=blocks[0][0];right=blocks[-1][1]
+                display=drawable(blocks)
                 unique=counts[sequence]==1;spliced=len(blocks)>1
                 row=dict(mapping_id=stable_id('L',sequence,chrom,strand,encoded),peptide_id=metadata[peptide]['peptide_id'],peptide=peptide,
                          chrom=chrom,start=left,end=right,strand=strand,blocks=encoded,matched_sequence=matched,
                          match_type='exact' if peptide==matched else 'il_equivalent',mapping_type='spliced' if spliced else 'contiguous',
                          evidence=evidence,loci_for_peptide=counts[sequence],placements_for_peptide=placements[sequence],identification_quality=metadata[peptide]['quality'],tryptic_compatible=bool(compatible),tryptic_loci_for_peptide=tryptic_counts.get(sequence,0))
                 writer.writerow(row)
-                fields_bed=[chrom,left,right,peptide,1000 if unique else 0,strand,left,right,'210,100,35' if spliced else '45,110,180',len(blocks),','.join(str(b-a) for a,b in blocks),','.join(str(a-left) for a,b in blocks)]
+                fields_bed=[chrom,left,right,peptide,1000 if unique else 0,strand,left,right,'210,100,35' if spliced else '45,110,180',len(display),','.join(str(b-a) for a,b in display),','.join(str(a-left) for a,b in display)]
                 line='\t'.join(map(str,fields_bed))+'\n';bed.write(line)
                 if spliced:splice.write(line)
                 if compatible:
