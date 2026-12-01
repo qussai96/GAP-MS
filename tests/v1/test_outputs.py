@@ -1,4 +1,5 @@
 import csv,json
+import gzip
 from pathlib import Path
 from urllib.parse import unquote
 import pytest
@@ -6,6 +7,23 @@ from gapms_v1.cli import main
 from gapms_v1.outputs import review_features,publish
 from gapms_v1.assessment import EVENT_FIELDS
 from test_mapping import dna,table
+
+
+@pytest.mark.parametrize('name',['annotation.gtf','annotation.gtf.gz'])
+@pytest.mark.parametrize('compressed',[False,True])
+def test_annotation_reporting_detects_compression_by_content(tmp_path,name,compressed):
+    genome=tmp_path/'g.fa';genome.write_text('>c\n'+dna('MACDEFGK*')+'\n')
+    peptides=tmp_path/'p.txt';peptides.write_text('ACDEFGK\n')
+    attrs='gene_id "g"; transcript_id "t";'
+    annotation=(f'c\ttest\ttranscript\t1\t27\t7.5\t+\t.\t{attrs}\n'
+                f'c\ttest\tCDS\t1\t27\t.\t+\t0\t{attrs}\n').encode()
+    path=tmp_path/name;path.write_bytes(gzip.compress(annotation) if compressed else annotation)
+    out=tmp_path/'out'
+    assert main(['-a',str(genome),'-p',str(peptides),'-g',str(path),'-o',str(out),'-t','1'])==0
+    assert json.loads((out/'diagnostics/run_manifest.json').read_text())['status']=='completed'
+    assert (out/'report.html').exists()
+    scores=table(out/'all_proteins_scores.tsv')
+    assert len(scores)==1 and float(scores[0]['transcript_score'])==7.5
 
 
 @pytest.mark.parametrize('multiple',[False,True])

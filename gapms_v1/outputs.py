@@ -18,6 +18,7 @@ from .common import read_table,write_table,write_json
 from .assessment import EVENT_FIELDS,MODEL_FIELDS
 from .events import SUPPORTED
 from .models import attributes
+from .annotation_io import open_text
 
 
 def records(path):
@@ -238,8 +239,7 @@ def legacy_scores(root,diag,args):
     # Prediction scores are metadata, never invented classifier probabilities.
     for i,path in enumerate(sorted(args.gtf,key=lambda p:str(p.resolve())),1):
         source=f'A{i:02d}_{path.name}'
-        opener=gzip.open if str(path).endswith('.gz') else open
-        with opener(path,'rt') as f:
+        with open_text(path) as f:
             for line in f:
                 if line.startswith('##FASTA'):break
                 if line.startswith('#'):continue
